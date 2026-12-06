@@ -8,7 +8,7 @@ from ske_bridge import generic
 from ske_bridge.jobs import job
 from ske_bridge.jobs.message import JobMessage, encode
 from ske_bridge.queue import NoQueueRunner, QueueRunner
-from tests.conftest import record
+from tests.conftest import INTERNAL, record
 
 
 def message(name, payload=None):
@@ -135,7 +135,7 @@ def test_wsgi_queue_interrupts_a_sync_job_on_the_main_thread(platform, jobs):
 
     started = time.monotonic()
     body = json.dumps({"source": "sqs", "records": [record(message("sleep", 5))], "options": {"timeout": 2, "tries": 2, "backoff": 3}})
-    status, _, reply = call(wsgi.queue("tests.test_wsgi:app"), "/__ske/queue", "POST", {"X-Ske-Internal": "true"}, body.encode())
+    status, _, reply = call(wsgi.queue("tests.test_wsgi:app"), "/__ske/queue", "POST", INTERNAL, body.encode())
 
     outcome = json.loads(reply)["outcomes"][0]
     assert status == 200 and outcome["released"] and outcome["release_delay"] == 3

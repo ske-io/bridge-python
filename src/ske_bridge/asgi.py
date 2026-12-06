@@ -35,7 +35,7 @@ from typing import Any
 from ske_bridge import environment, forwarded, generic, maintenance
 from ske_bridge import logging as ske_logging
 from ske_bridge.logging import request_id
-from ske_bridge.routes import INTERNAL_HEADER, NOT_FOUND, QUEUE_PATH, Routes, is_internal
+from ske_bridge.routes import INTERNAL_HEADER, NOT_FOUND, QUEUE_PATH, TOKEN_HEADER, Routes, is_internal
 
 Scope = MutableMapping[str, Any]
 Message = MutableMapping[str, Any]
@@ -96,18 +96,18 @@ class InternalRoutes:
                 await self.app(scope, receive, send)
             return
 
-        internal = header(scope, INTERNAL_HEADER)
-        if path == QUEUE_PATH and method == "POST" and is_internal(internal):
+        internal, token = header(scope, INTERNAL_HEADER), header(scope, TOKEN_HEADER)
+        if path == QUEUE_PATH and method == "POST" and is_internal(internal, token):
             received = time.monotonic()
             body = await _read_body(receive)
             if body is None:
                 # The platform gave up on the request: running the batch
                 # would answer no one, and it delivers the batch again.
                 return
-            reply = await self._in_queue_pool(self.routes.dispatch, method, path, internal, body, received)
+            reply = await self._in_queue_pool(self.routes.dispatch, method, path, internal, token, body, received)
         else:
             # Health, 404 and 405 answer at once, never behind a batch.
-            reply = self.routes.dispatch(method, path, internal, b"")
+            reply = self.routes.dispatch(method, path, internal, token, b"")
         await _respond(send, reply.status, [(b"content-type", b"application/json")], reply.content(), head=method == "HEAD")
 
     async def _in_queue_pool(self, fn: Callable[..., Any], *args: Any) -> Any:
@@ -167,7 +167,7 @@ def _maintenance(scope: Scope, path: str) -> maintenance.Bypass | maintenance.Pa
     proto = header(scope, "x-forwarded-proto")
     secure = proto == "https" if proto else scope.get("scheme") in ("https", "wss")
     return maintenance.check(
-        path, header(scope, "cookie"), secure, is_internal(header(scope, INTERNAL_HEADER)),
+        path, header(scope, "cookie"), secure, is_internal(header(scope, INTERNAL_HEADER), header(scope, TOKEN_HEADER)),
         bypass_header=header(scope, maintenance.BYPASS_HEADER),
     )
 

@@ -11,7 +11,7 @@ What keeps working:
 
 - The platform's own requests: the readiness route, delivered queue messages
   (``/__ske/*``, answered before this check) and anything else the platform
-  sends with its internal header, such as its warmup requests.
+  sends with its internal headers, such as its warmup requests.
 - Requests whose ``SKE-Maintenance-Bypass`` header equals
   ``SKE_MAINTENANCE_BYPASS_TOKEN``, a secret the platform puts in the
   environment when the instance starts. The platform sets this header on
@@ -94,7 +94,8 @@ def check(
     in with a new bypass cookie, or answer it with the maintenance page.
 
     ``internal`` is whether the request carries the platform's internal
-    header, which the container's entry process strips from outside traffic.
+    headers and token (see ske_bridge.routes.is_internal), which the
+    container's entry process strips from outside traffic.
     ``bypass_header`` is the request's ``SKE-Maintenance-Bypass`` value. The
     platform sets it to its token on requests from addresses on the
     environment's access list, after removing any copy a client sent.

@@ -9,7 +9,7 @@ from ske_bridge import wsgi
 from ske_bridge.generic import AlreadyIntegrated
 from ske_bridge.logging import request_id
 from ske_bridge.maintenance import DEFAULT_PAGE
-from tests.conftest import record
+from tests.conftest import INTERNAL, INTERNAL_TOKEN, REFUSED, internal_token, record
 
 
 class App:
@@ -61,8 +61,19 @@ def wrapped(platform, downstream):
 
 
 def queue(wrapped, records, internal=True):
-    headers = {"X-Ske-Internal": "true"} if internal else {}
+    headers = INTERNAL if internal else {}
     return call(wrapped, "/__ske/queue", "POST", headers, json.dumps({"source": "sqs", "records": records}).encode())
+
+
+@pytest.mark.parametrize(("token", "headers"), REFUSED)
+def test_the_queue_needs_the_platforms_token(wrapped, downstream, publish, monkeypatch, token, headers):
+    from tests.celery_app import calls
+
+    internal_token(monkeypatch, token)
+    status, _, body = call(wrapped, "/__ske/queue", "POST", headers, json.dumps({"source": "sqs", "records": [record(publish("tests.add", (1, 1)))]}).encode())
+
+    assert (status, json.loads(body)) == (404, {"error": "not found"})
+    assert calls == []
 
 
 def test_the_queue_runs_celery_tasks(wrapped, downstream, publish):
@@ -222,7 +233,7 @@ def queue_only(target, path="/__ske/queue", records=(), timeout=None):
     payload = {"source": "sqs", "records": list(records)}
     if timeout is not None:
         payload["options"] = {"timeout": timeout}
-    return call(wsgi.queue(target), path, "POST", {"X-Ske-Internal": "true"}, json.dumps(payload).encode())
+    return call(wsgi.queue(target), path, "POST", INTERNAL, json.dumps(payload).encode())
 
 
 def test_queue_runs_a_batch_for_an_asgi_app_without_calling_it(platform, publish):
@@ -274,12 +285,14 @@ def test_queue_answers_health_and_404_for_every_other_path(platform):
 
 def test_queue_behaves_the_same_off_the_platform(monkeypatch, publish, logs_configured):
     monkeypatch.setenv("SKE_CELERY_APP", "tests.celery_app:app")
+    monkeypatch.setenv("SKE_INTERNAL_TOKEN", INTERNAL_TOKEN)
 
     assert queue_only("tests.test_wsgi:app", records=[record(publish("tests.add", (1, 2)))])[0] == 200
     assert call(wsgi.queue("tests.test_wsgi:app"), "/")[0] == 404
 
 
 def test_queue_without_a_celery_app_answers_500(monkeypatch):
+    monkeypatch.setenv("SKE_INTERNAL_TOKEN", INTERNAL_TOKEN)
     status, _, body = queue_only("tests.test_wsgi:app", records=[record("{}")])
 
     assert status == 500 and json.loads(body)["error"].startswith("NoQueueRunner")

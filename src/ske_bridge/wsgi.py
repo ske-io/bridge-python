@@ -43,7 +43,7 @@ class InternalRoutes:
             # entry process, never by the client; see ske_bridge.forwarded.
             secure = (environ.get("HTTP_X_FORWARDED_PROTO") or environ.get("wsgi.url_scheme")) == "https"
             decision = maintenance.check(
-                path, environ.get("HTTP_COOKIE"), secure, is_internal(environ.get("HTTP_X_SKE_INTERNAL")),
+                path, environ.get("HTTP_COOKIE"), secure, is_internal(environ.get("HTTP_X_SKE_INTERNAL"), environ.get("HTTP_X_SKE_INTERNAL_TOKEN")),
                 bypass_header=environ.get(MAINTENANCE_BYPASS_ENVIRON),
             )
             if isinstance(decision, maintenance.Bypass):
@@ -60,6 +60,7 @@ class InternalRoutes:
             environ.get("REQUEST_METHOD", "GET"),
             path,
             environ.get("HTTP_X_SKE_INTERNAL"),
+            environ.get("HTTP_X_SKE_INTERNAL_TOKEN"),
             read_body(environ),
             received,
         )

@@ -9,7 +9,7 @@ from flask import Blueprint, Flask, current_app
 from ske_bridge.celery import NoCeleryApp
 from ske_bridge.flask import SkeBridge
 from ske_bridge.jobs import job
-from tests.conftest import define_task, record
+from tests.conftest import INTERNAL, REFUSED, define_task, internal_token, record
 
 
 STATIC = Path(__file__).parent / "fixtures" / "static"
@@ -40,7 +40,7 @@ def make_app(**kwargs):
 
 
 def queue(client, records, internal=True):
-    headers = {"X-Ske-Internal": "true"} if internal else {}
+    headers = INTERNAL if internal else {}
     return client.post("/__ske/queue", data=json.dumps({"source": "sqs", "records": records}), content_type="application/json", headers=headers)
 
 
@@ -156,6 +156,42 @@ def test_the_queue_needs_the_internal_header(app, publish):
 
     assert response.status_code == 404
     assert response.json == {"error": "not found"}
+
+
+@pytest.mark.parametrize(("token", "headers"), REFUSED)
+def test_the_queue_needs_the_platforms_token(app, publish, monkeypatch, token, headers):
+    from tests.celery_app import calls
+
+    internal_token(monkeypatch, token)
+    body = json.dumps({"source": "sqs", "records": [record(publish("tests.add", (1, 1)))]})
+    response = app.test_client().post("/__ske/queue", data=body, content_type="application/json", headers=headers)
+
+    assert (response.status_code, response.json) == (404, {"error": "not found"})
+    assert calls == []
+
+
+def test_the_token_is_read_when_the_request_arrives(app, publish, monkeypatch):
+    monkeypatch.setenv("SKE_INTERNAL_TOKEN", "rotated")
+    body = json.dumps({"source": "sqs", "records": [record(publish("tests.add", (1, 1)))]})
+    response = app.test_client().post("/__ske/queue", data=body, content_type="application/json", headers={**INTERNAL, "X-Ske-Internal-Token": "rotated"})
+
+    assert response.status_code == 200
+
+
+def test_the_platforms_warmup_request_passes_maintenance(app, monkeypatch):
+    monkeypatch.setenv("MAINTENANCE_MODE", "true")
+    app.config["open"] = True
+
+    assert app.test_client().get("/", headers=INTERNAL).status_code == 200
+
+
+@pytest.mark.parametrize(("token", "headers"), REFUSED)
+def test_a_warmup_request_without_the_platforms_token_gets_maintenance(app, monkeypatch, token, headers):
+    monkeypatch.setenv("MAINTENANCE_MODE", "true")
+    app.config["open"] = True
+    internal_token(monkeypatch, token)
+
+    assert app.test_client().get("/", headers=headers).status_code == 503
 
 
 def test_health_answers_for_readiness(app):
