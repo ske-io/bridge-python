@@ -9,7 +9,7 @@ import ske_bridge.logging
 from ske_bridge import asgi
 from ske_bridge.logging import request_id
 from ske_bridge.maintenance import DEFAULT_PAGE
-from tests.conftest import envelope, record
+from tests.conftest import INTERNAL, REFUSED, envelope, internal_token, record
 
 
 class App:
@@ -101,7 +101,7 @@ def queue_call(wrapped, records, internal=True, chunks=1):
     size = len(body) // chunks + 1
     parts = [body[i:i + size] for i in range(0, len(body), size)]
     messages = [{"type": "http.request", "body": p, "more_body": i < len(parts) - 1} for i, p in enumerate(parts)]
-    headers = {"X-Ske-Internal": "true"} if internal else {}
+    headers = INTERNAL if internal else {}
     return acall(wrapped, scope("/__ske/queue", "POST", headers), messages)
 
 
@@ -124,6 +124,18 @@ def test_the_queue_needs_the_internal_header(wrapped, publish):
     status, _, body = queue(wrapped, [record(publish("tests.add", (1, 1)))], internal=False)
 
     assert (status, json.loads(body)) == (404, {"error": "not found"})
+
+
+@pytest.mark.parametrize(("token", "headers"), REFUSED)
+def test_the_queue_needs_the_platforms_token(wrapped, publish, monkeypatch, token, headers):
+    from tests.celery_app import calls
+
+    internal_token(monkeypatch, token)
+    body = json.dumps({"source": "sqs", "records": [record(publish("tests.add", (1, 1)))]}).encode()
+    status, _, reply = response(call(wrapped, scope("/__ske/queue", "POST", headers), [{"type": "http.request", "body": body, "more_body": False}]))
+
+    assert (status, json.loads(reply)) == (404, {"error": "not found"})
+    assert calls == []
 
 
 def test_without_a_celery_app_the_queue_answers_500_naming_what_is_missing(wrapped, monkeypatch):
@@ -210,7 +222,7 @@ def test_a_queue_request_cut_off_mid_body_runs_nothing_and_answers_no_one(wrappe
     monkeypatch.setattr(wrapped.routes, "dispatch", lambda *args: dispatched.append(args))
     messages = [{"type": "http.request", "body": b'{"records": [', "more_body": True}, {"type": "http.disconnect"}]
 
-    sent = call(wrapped, scope("/__ske/queue", "POST", {"X-Ske-Internal": "true"}), messages)
+    sent = call(wrapped, scope("/__ske/queue", "POST", INTERNAL), messages)
 
     assert (sent, dispatched) == ([], [])
 
@@ -335,7 +347,14 @@ def test_maintenance_keeps_the_internal_routes(maintenance, wrapped):
 
 
 def test_maintenance_lets_the_platforms_requests_in(maintenance, wrapped):
-    assert response(call(wrapped, scope("/", headers={"X-Ske-Internal": "true"})))[0] == 200
+    assert response(call(wrapped, scope("/", headers=INTERNAL)))[0] == 200
+
+
+@pytest.mark.parametrize(("token", "headers"), REFUSED)
+def test_maintenance_keeps_out_requests_without_the_platforms_token(maintenance, wrapped, monkeypatch, token, headers):
+    internal_token(monkeypatch, token)
+
+    assert response(call(wrapped, scope("/", headers=headers)))[0] == 503
 
 
 def test_maintenance_lets_the_platforms_bypass_header_in(maintenance, wrapped):

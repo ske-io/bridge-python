@@ -7,6 +7,34 @@ from kombu.transport import SQS
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
+# The headers the platform sends on its own requests, the token matching the
+# SKE_INTERNAL_TOKEN the platform fixture sets.
+INTERNAL_TOKEN = "internal-token"
+INTERNAL = {"X-Ske-Internal": "true", "X-Ske-Internal-Token": INTERNAL_TOKEN}
+
+# Requests the internal routes refuse: SKE_INTERNAL_TOKEN as the environment
+# has it (None: unset) and the headers sent.
+REFUSED = [
+    pytest.param(INTERNAL_TOKEN, {**INTERNAL, "X-Ske-Internal-Token": "wrong-token"}, id="wrong token"),
+    pytest.param(INTERNAL_TOKEN, {"X-Ske-Internal": "true"}, id="token header missing"),
+    pytest.param(INTERNAL_TOKEN, {**INTERNAL, "X-Ske-Internal-Token": ""}, id="token header empty"),
+    pytest.param(INTERNAL_TOKEN, {"X-Ske-Internal-Token": INTERNAL_TOKEN}, id="internal header missing"),
+    pytest.param(INTERNAL_TOKEN, {**INTERNAL, "X-Ske-Internal": "false"}, id="internal header not true"),
+    pytest.param(None, {"X-Ske-Internal": "true"}, id="no env token, token header absent"),
+    pytest.param(None, {**INTERNAL, "X-Ske-Internal-Token": ""}, id="no env token, token header empty"),
+    pytest.param(None, INTERNAL, id="no env token, token header present"),
+    pytest.param("", {"X-Ske-Internal": "true"}, id="empty env token, token header absent"),
+    pytest.param("", {**INTERNAL, "X-Ske-Internal-Token": ""}, id="empty env token, token header empty"),
+]
+
+
+def internal_token(monkeypatch, value):
+    """Sets SKE_INTERNAL_TOKEN, or unsets it for None."""
+    if value is None:
+        monkeypatch.delenv("SKE_INTERNAL_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("SKE_INTERNAL_TOKEN", value)
+
 
 class StubSQS:
     """Stands in for boto3's SQS client: kombu's transport encodes and sends
@@ -36,7 +64,7 @@ def clean_env(monkeypatch):
         "SKE_PROJECT_TYPE", "SKE_ENVIRONMENT", "SKE_CELERY_APP", "CELERY_APP", "SKE_PROVIDER",
         "SQS_SUFFIX", "SQS_QUEUES", "SKE_SCHEDULED_AT", "MAIL_HOST", "MAIL_PORT",
         "SQS_PREFIX", "SQS_QUEUE", "SKE_QUEUES", "SKE_QUEUE_PREFIX", "SKE_GCP_PROJECT", "SKE_REGION", "SKE_QUEUE_SYNC",
-        "SKE_APP", "MAINTENANCE_MODE",
+        "SKE_APP", "MAINTENANCE_MODE", "SKE_INTERNAL_TOKEN",
     ):
         monkeypatch.delenv(key, raising=False)
 
@@ -116,6 +144,7 @@ def jobs_sent(monkeypatch):
 @pytest.fixture
 def platform(monkeypatch):
     monkeypatch.setenv("SKE_ENVIRONMENT", "production")
+    monkeypatch.setenv("SKE_INTERNAL_TOKEN", INTERNAL_TOKEN)
     monkeypatch.setenv("SKE_CELERY_APP", "tests.celery_app:app")
 
 

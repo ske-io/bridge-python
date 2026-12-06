@@ -14,7 +14,7 @@ from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from ske_bridge import environment, maintenance
 from ske_bridge.forwarded import client_address
 from ske_bridge.logging import request_id
-from ske_bridge.routes import INTERNAL_HEADER, Routes, is_internal
+from ske_bridge.routes import INTERNAL_HEADER, TOKEN_HEADER, Routes, is_internal
 
 
 @contextmanager
@@ -88,7 +88,7 @@ class InternalRoutesMiddleware:
                 request.META["REMOTE_ADDR"] = address
 
             decision = maintenance.check(
-                request.path_info, request.META.get("HTTP_COOKIE"), request.is_secure(), is_internal(request.headers.get(INTERNAL_HEADER)),
+                request.path_info, request.META.get("HTTP_COOKIE"), request.is_secure(), is_internal(request.headers.get(INTERNAL_HEADER), request.headers.get(TOKEN_HEADER)),
                 bypass_header=request.headers.get(maintenance.BYPASS_HEADER),
             )
             if isinstance(decision, maintenance.Bypass):
@@ -103,5 +103,5 @@ class InternalRoutesMiddleware:
         # past DATA_UPLOAD_MAX_MEMORY_SIZE (2.5 MB), which a full batch of SQS
         # messages can exceed.
         received = time.monotonic()
-        reply = routes.dispatch(request.method or "GET", request.path_info, request.headers.get(INTERNAL_HEADER), request.read(), received)
+        reply = routes.dispatch(request.method or "GET", request.path_info, request.headers.get(INTERNAL_HEADER), request.headers.get(TOKEN_HEADER), request.read(), received)
         return HttpResponse(reply.content(), status=reply.status, content_type="application/json")
