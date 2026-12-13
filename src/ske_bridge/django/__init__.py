@@ -21,6 +21,7 @@ from typing import Any
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 from ske_bridge import environment
+from ske_bridge.database import prepared_statements
 
 ENGINES = {
     "postgres": "django.db.backends.postgresql",
@@ -58,11 +59,24 @@ def database(
     socket path goes in the host as ``%2Fcloudsql%2Fproject:region:instance``.
     Query options go to ``OPTIONS`` (``sslmode=require``), whole numbers as
     integers.
+
+    When the platform reaches the environment's PostgreSQL database through a
+    transaction pooler (``SKE_DATABASE_PREPARED_STATEMENTS`` is false), the
+    entry built from ``DATABASE_URL`` (not from ``url`` or ``default``) sets
+    ``DISABLE_SERVER_SIDE_CURSORS``: the pooler ends a server-side cursor
+    with its transaction, so ``QuerySet.iterator()`` fetches the whole result
+    instead. Assign the key after the call to choose otherwise. Prepared
+    statements need nothing: Django's backend makes none with psycopg 3
+    unless ``OPTIONS`` sets ``prepare_threshold``, and psycopg 2 makes none.
     """
-    url = url or environment.get("DATABASE_URL") or default
+    platform_url = None if url else environment.get("DATABASE_URL")
+    url = url or platform_url or default
     if url is None:
         return {}
-    return {"default": parse(url, conn_max_age=conn_max_age, conn_health_checks=conn_health_checks)}
+    config = parse(url, conn_max_age=conn_max_age, conn_health_checks=conn_health_checks)
+    if platform_url is not None and config["ENGINE"] == ENGINES["postgres"] and not prepared_statements():
+        config["DISABLE_SERVER_SIDE_CURSORS"] = True
+    return {"default": config}
 
 
 def parse(url: str, *, conn_max_age: int | None = 0, conn_health_checks: bool = False) -> dict[str, Any]:
