@@ -140,6 +140,46 @@ A preview environment shares its base environment's cache server. To keep their 
 
 Without the variable, your settings are used as they are. Code that talks to Redis or Memcached directly, outside the framework's cache, should put `SKE_CACHE_PREFIX` before its keys itself.
 
+## Database
+
+The platform sets `DATABASE_URL` for the environment's database. When that database is reached through a transaction pooler, it also sets `SKE_DATABASE_PREPARED_STATEMENTS=false`: the pooler runs each transaction on any of its server connections, so a statement prepared under a name on one connection is missing on the next, and queries fail with "prepared statement does not exist" or "already exists". Each driver has its own setting for this, passed when connecting:
+
+| Driver | Setting |
+|---|---|
+| Django (`ske_bridge.django.database()`) | None: Django's PostgreSQL backend turns psycopg 3's prepared statements off unless `OPTIONS` sets `prepare_threshold`, and psycopg 2 never makes them. See the note on `iterator()` below |
+| psycopg 2 | None: it never prepares statements on the server |
+| psycopg 3, and SQLAlchemy and Flask-SQLAlchemy on it | `prepare_threshold=None` |
+| asyncpg | `statement_cache_size=0` |
+| SQLAlchemy on asyncpg | `statement_cache_size=0` and `prepared_statement_cache_size=0` |
+
+`ske_bridge.database.connect_args(driver)` returns these when the variable is `false` (or `0`, `off`, `no`), and `{}` otherwise or for a URL of another database. Give it the driver's name (`"psycopg"`, `"asyncpg"`, `"psycopg2"`) when you use the driver on its own, or a SQLAlchemy URL, whose driver it reads:
+
+```python
+import os
+import ske_bridge.database
+
+# psycopg 3 or asyncpg on their own
+conn = psycopg.connect(os.environ["DATABASE_URL"], **ske_bridge.database.connect_args("psycopg"))
+conn = await asyncpg.connect(os.environ["DATABASE_URL"], **ske_bridge.database.connect_args("asyncpg"))
+
+# SQLAlchemy
+url = os.environ["DATABASE_URL"].replace("postgresql://", "postgresql+psycopg://", 1)
+engine = create_engine(url, connect_args=ske_bridge.database.connect_args(url))
+
+# Flask-SQLAlchemy
+app.config["SQLALCHEMY_DATABASE_URI"] = url
+app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"connect_args": ske_bridge.database.connect_args(url)}
+```
+
+`ske_bridge.database.prepared_statements()` is `False` when the platform turned named prepared statements off, `True` otherwise, for a driver not listed here. The settings go in code, not in `DATABASE_URL`: a driver sends a URL setting it doesn't know to the server, which refuses the connection.
+
+A transaction pooler also ends a server-side cursor with the transaction it was opened in. Django's `QuerySet.iterator()` opens one, so outside `transaction.atomic()` it fails with "cursor … does not exist". Set `DISABLE_SERVER_SIDE_CURSORS` on the database entry to fetch the whole result instead:
+
+```python
+DATABASES = ske_bridge.django.database(default="sqlite:///db.sqlite3")
+DATABASES["default"]["DISABLE_SERVER_SIDE_CURSORS"] = True
+```
+
 ## Jobs
 
 ```python
