@@ -28,7 +28,7 @@ DATABASES = ske_bridge.django.database(default="sqlite:///db.sqlite3")
 
 On the platform the app puts its middleware at the front of `MIDDLEWARE`, so `urls.py` needs no change and host validation, CSRF and authentication never see the platform's requests. List `ske_bridge.django.middleware.InternalRoutesMiddleware` yourself to choose its position.
 
-`database()` turns `DATABASE_URL` into `DATABASES`: `postgres://`, `postgresql://`, `mysql://`, `mariadb://` and `sqlite://` URLs, credentials percent-decoded, query parameters into `OPTIONS` (`?sslmode=require`). It takes `conn_max_age` and `conn_health_checks`. With neither `DATABASE_URL` nor `default` it returns `{}`, Django's setting for no database, which also lets `collectstatic` run at build time.
+`database()` turns `DATABASE_URL` into `DATABASES`: `postgres://`, `postgresql://`, `mysql://`, `mariadb://` and `sqlite://` URLs, credentials percent-decoded, query parameters into `OPTIONS` (`?sslmode=require`). It takes `conn_max_age` and `conn_health_checks`. With neither `DATABASE_URL` nor `default` it returns `{}`, Django's setting for no database, which also lets `collectstatic` run at build time. When the platform reaches PostgreSQL through a transaction pooler it also sets `DISABLE_SERVER_SIDE_CURSORS`; see [Database](#database).
 
 On the platform the middleware also sets `REMOTE_ADDR` to the client's address, and the app sets `SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")` unless your settings set it, so `request.is_secure()` and `build_absolute_uri()` report HTTPS. Both are safe there and only there; see [Client address and scheme](#client-address-and-scheme).
 
@@ -146,13 +146,13 @@ The platform sets `DATABASE_URL` for the environment's database. When that datab
 
 | Driver | Setting |
 |---|---|
-| Django (`ske_bridge.django.database()`) | None: Django's PostgreSQL backend turns psycopg 3's prepared statements off unless `OPTIONS` sets `prepare_threshold`, and psycopg 2 never makes them. See the note on `iterator()` below |
+| Django (`ske_bridge.django.database()`) | None for prepared statements: Django's PostgreSQL backend turns psycopg 3's off unless `OPTIONS` sets `prepare_threshold`, and psycopg 2 never makes them. `database()` turns server-side cursors off; see below |
 | psycopg 2 | None: it never prepares statements on the server |
 | psycopg 3, and SQLAlchemy and Flask-SQLAlchemy on it | `prepare_threshold=None` |
 | asyncpg | `statement_cache_size=0` |
 | SQLAlchemy on asyncpg | `statement_cache_size=0` and `prepared_statement_cache_size=0` |
 
-`ske_bridge.database.connect_args(driver)` returns these when the variable is `false` (or `0`, `off`, `no`), and `{}` otherwise or for a URL of another database. Give it the driver's name (`"psycopg"`, `"asyncpg"`, `"psycopg2"`) when you use the driver on its own, or a SQLAlchemy URL, whose driver it reads:
+`ske_bridge.database.connect_args(driver)` returns these for a driver used on its own (`"psycopg"`, `"asyncpg"`, `"psycopg2"`) when the variable is `false` (or `0`, `off`, `no`), and `{}` otherwise. For SQLAlchemy, `ske_bridge.database.sqlalchemy(driver, url=None)` returns the engine's `url` and `connect_args` from `DATABASE_URL` (or `url`): the URL with the driver in its scheme (`postgresql+asyncpg://`), and the driver's setting. asyncpg reads no libpq settings from SQLAlchemy's URL, so for it the URL's `sslmode` and `sslrootcert` move into its `ssl` argument, keeping the certificate check the platform's URL asks for.
 
 ```python
 import os
@@ -163,22 +163,18 @@ conn = psycopg.connect(os.environ["DATABASE_URL"], **ske_bridge.database.connect
 conn = await asyncpg.connect(os.environ["DATABASE_URL"], **ske_bridge.database.connect_args("asyncpg"))
 
 # SQLAlchemy
-url = os.environ["DATABASE_URL"].replace("postgresql://", "postgresql+psycopg://", 1)
-engine = create_engine(url, connect_args=ske_bridge.database.connect_args(url))
+engine = create_engine(**ske_bridge.database.sqlalchemy("psycopg"))
+engine = create_async_engine(**ske_bridge.database.sqlalchemy("asyncpg"))
 
 # Flask-SQLAlchemy
-app.config["SQLALCHEMY_DATABASE_URI"] = url
-app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"connect_args": ske_bridge.database.connect_args(url)}
+options = ske_bridge.database.sqlalchemy("psycopg")
+app.config["SQLALCHEMY_DATABASE_URI"] = options.pop("url")
+app.config["SQLALCHEMY_ENGINE_OPTIONS"] = options
 ```
 
 `ske_bridge.database.prepared_statements()` is `False` when the platform turned named prepared statements off, `True` otherwise, for a driver not listed here. The settings go in code, not in `DATABASE_URL`: a driver sends a URL setting it doesn't know to the server, which refuses the connection.
 
-A transaction pooler also ends a server-side cursor with the transaction it was opened in. Django's `QuerySet.iterator()` opens one, so outside `transaction.atomic()` it fails with "cursor … does not exist". Set `DISABLE_SERVER_SIDE_CURSORS` on the database entry to fetch the whole result instead:
-
-```python
-DATABASES = ske_bridge.django.database(default="sqlite:///db.sqlite3")
-DATABASES["default"]["DISABLE_SERVER_SIDE_CURSORS"] = True
-```
+A transaction pooler also ends a server-side cursor with the transaction it was opened in. Django's `QuerySet.iterator()` opens one, so outside `transaction.atomic()` it would fail with "cursor … does not exist". When the variable is false, `database()` sets `DISABLE_SERVER_SIDE_CURSORS: True` on a PostgreSQL entry, and `iterator()` fetches the whole result instead. To choose otherwise, assign the key after the call. A database entry you write yourself needs it too.
 
 ## Jobs
 

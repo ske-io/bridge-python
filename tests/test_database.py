@@ -100,3 +100,29 @@ def test_an_encoded_separator_in_the_password_is_read():
 
 def test_a_plus_in_the_password_is_kept():
     assert parse("postgresql://u:pa+ss@db.example.com/shop")["PASSWORD"] == "pa+ss"
+
+
+@pytest.mark.parametrize("value", ["false", "0", "off", "no"])
+def test_a_transaction_pooler_disables_server_side_cursors(monkeypatch, value):
+    monkeypatch.setenv("SKE_DATABASE_PREPARED_STATEMENTS", value)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@pooler.example.com:6543/db?sslmode=require")
+
+    assert database()["default"]["DISABLE_SERVER_SIDE_CURSORS"] is True
+
+
+@pytest.mark.parametrize("value", [None, "", "true"])
+def test_server_side_cursors_are_left_alone_otherwise(monkeypatch, value):
+    if value is None:
+        monkeypatch.delenv("SKE_DATABASE_PREPARED_STATEMENTS", raising=False)
+    else:
+        monkeypatch.setenv("SKE_DATABASE_PREPARED_STATEMENTS", value)
+
+    assert "DISABLE_SERVER_SIDE_CURSORS" not in parse("postgresql://u:p@h:5432/db")
+
+
+@pytest.mark.parametrize("url", ["mysql://u:p@h/db", "sqlite:///db.sqlite3"])
+def test_server_side_cursors_are_a_postgres_setting(monkeypatch, url):
+    monkeypatch.setenv("SKE_DATABASE_PREPARED_STATEMENTS", "false")
+
+    assert "DISABLE_SERVER_SIDE_CURSORS" not in parse(url)
+
