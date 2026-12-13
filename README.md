@@ -152,7 +152,7 @@ The platform sets `DATABASE_URL` for the environment's database. When that datab
 | asyncpg | `statement_cache_size=0` |
 | SQLAlchemy on asyncpg | `statement_cache_size=0` and `prepared_statement_cache_size=0` |
 
-`ske_bridge.database.connect_args(driver)` returns these for a driver used on its own (`"psycopg"`, `"asyncpg"`, `"psycopg2"`) when the variable is `false` (or `0`, `off`, `no`), and `{}` otherwise. For SQLAlchemy, `ske_bridge.database.sqlalchemy(driver, url=None)` returns the engine's `url` and `connect_args` from `DATABASE_URL` (or `url`): the URL with the driver in its scheme (`postgresql+asyncpg://`), and the driver's setting. asyncpg reads no libpq settings from SQLAlchemy's URL, so for it the URL's `sslmode` and `sslrootcert` move into its `ssl` argument, keeping the certificate check the platform's URL asks for.
+`ske_bridge.database.connect_args(driver)` returns these for a driver used on its own (`"psycopg"`, `"asyncpg"`, `"psycopg2"`) when the variable is `false` (or `0`, `off`, `no`), and `{}` otherwise; another driver name raises `ValueError`. For SQLAlchemy, `ske_bridge.database.sqlalchemy(driver, url=None)` returns the engine's `url` and `connect_args` from `DATABASE_URL` (or `url`): the URL with the driver in its scheme (`postgresql+asyncpg://`), and the driver's setting. asyncpg reads no libpq settings from SQLAlchemy's URL, so for it the URL's `sslmode` and `sslrootcert` move into its `ssl` argument, keeping the certificate check the platform's URL asks for (the certificate file is read when `sqlalchemy()` is called). `sslrootcert` with `require`, `verify-ca` or `verify-full` checks the certificate against that file, and the host name with `verify-full` only; without `sslmode`, as with libpq, it checks nothing. Any other libpq setting in the URL (`connect_timeout`, `application_name`) raises `ValueError` naming it: drop it, or give asyncpg its own argument in `connect_args`.
 
 ```python
 import os
@@ -174,7 +174,7 @@ app.config["SQLALCHEMY_ENGINE_OPTIONS"] = options
 
 `ske_bridge.database.prepared_statements()` is `False` when the platform turned named prepared statements off, `True` otherwise, for a driver not listed here. The settings go in code, not in `DATABASE_URL`: a driver sends a URL setting it doesn't know to the server, which refuses the connection.
 
-A transaction pooler also ends a server-side cursor with the transaction it was opened in. Django's `QuerySet.iterator()` opens one, so outside `transaction.atomic()` it would fail with "cursor … does not exist". When the variable is false, `database()` sets `DISABLE_SERVER_SIDE_CURSORS: True` on a PostgreSQL entry, and `iterator()` fetches the whole result instead. To choose otherwise, assign the key after the call. A database entry you write yourself needs it too.
+A transaction pooler also ends a server-side cursor with the transaction it was opened in. Django's `QuerySet.iterator()` opens one, so outside `transaction.atomic()` it would fail with "cursor … does not exist". When the variable is false, `database()` sets `DISABLE_SERVER_SIDE_CURSORS: True` on the PostgreSQL entry it builds from `DATABASE_URL` (not from a `url` or `default` you pass), and `iterator()` fetches the whole result instead. To choose otherwise, assign the key after the call. A database entry you write yourself needs it too.
 
 ## Jobs
 

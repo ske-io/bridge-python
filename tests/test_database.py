@@ -1,128 +1,141 @@
+import ssl
+
 import pytest
 
-from ske_bridge.django import database, parse
+from ske_bridge.database import connect_args, prepared_statements, sqlalchemy
+
+CA = "/opt/ske/certificates/connectors/provider.pem"
+
+# A self-signed certificate with the subject "Test Root", standing in for a
+# provider's root.
+A_CERTIFICATE = """\
+-----BEGIN CERTIFICATE-----
+MIIBfjCCASWgAwIBAgIUbR4H200Wq4zVmu99kOGBLG/vx4YwCgYIKoZIzj0EAwIw
+FDESMBAGA1UEAwwJVGVzdCBSb290MCAXDTI2MTIxMzIyMTAwOVoYDzIxMjYxMTE5
+MjIxMDA5WjAUMRIwEAYDVQQDDAlUZXN0IFJvb3QwWTATBgcqhkjOPQIBBggqhkjO
+PQMBBwNCAASZ7bbMrdPnglXb65bnHGG5m0zMJ1k9XN+bEL1Q3Um43aCZgW2ucXjG
+agJ+L6lykxZ1zaamFQg+t/lBgdsR62Aqo1MwUTAdBgNVHQ4EFgQUHdpNXIyR2HHC
+8vlWhdwSYilqzjIwHwYDVR0jBBgwFoAUHdpNXIyR2HHC8vlWhdwSYilqzjIwDwYD
+VR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNHADBEAiBB/YyS18n8vCjAB6Y3FaPX
+Y7ckZQ9Pm7dJmDyzdOOTtwIgFcngHFI6h/WjKtrLD+Q+G30f38l3JLM1g3g5kDmn
+6pg=
+-----END CERTIFICATE-----
+"""
 
 
-def test_postgres_url(monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", "postgresql://ske:p%40ss%3Aword@db.internal.example.com:5432/shop?sslmode=require&connect_timeout=5")
-
-    assert database() == {"default": {
-        "ENGINE": "django.db.backends.postgresql",
-        "NAME": "shop",
-        "USER": "ske",
-        "PASSWORD": "p@ss:word",
-        "HOST": "db.internal.example.com",
-        "PORT": "5432",
-        "CONN_MAX_AGE": 0,
-        "CONN_HEALTH_CHECKS": False,
-        "OPTIONS": {"sslmode": "require", "connect_timeout": 5},
-    }}
-
-
-@pytest.mark.parametrize("scheme", ["postgres", "pgsql", "postgresql+psycopg"])
-def test_postgres_aliases(scheme):
-    assert parse(f"{scheme}://u:p@h/db")["ENGINE"] == "django.db.backends.postgresql"
-
-
-@pytest.mark.parametrize("scheme", ["mysql", "mysql2", "mariadb"])
-def test_mysql(scheme):
-    config = parse(f"{scheme}://u:p@mysql.example.com:3306/shop?charset=utf8mb4")
-
-    assert config["ENGINE"] == "django.db.backends.mysql"
-    assert (config["HOST"], config["PORT"], config["NAME"]) == ("mysql.example.com", "3306", "shop")
-    assert config["OPTIONS"] == {"charset": "utf8mb4"}
-
-
-def test_a_socket_path_host():
-    config = parse("postgresql://u:p@%2Fcloudsql%2Fproject%3Aregion%3Ainstance/shop")
-
-    assert (config["HOST"], config["PORT"]) == ("/cloudsql/project:region:instance", "")
-
-
-def test_an_ipv6_host():
-    config = parse("postgresql://u:p@[::1]:6432/shop")
-
-    assert (config["HOST"], config["PORT"]) == ("::1", "6432")
-
-
-def test_no_port_and_no_password():
-    config = parse("postgresql://u@h/shop")
-
-    assert (config["HOST"], config["PORT"], config["PASSWORD"]) == ("h", "", "")
-
-
-@pytest.mark.parametrize(("url", "name"), [
-    ("sqlite:///db.sqlite3", "db.sqlite3"),
-    ("sqlite:////var/data/db.sqlite3", "/var/data/db.sqlite3"),
-    ("sqlite://:memory:", ":memory:"),
-    ("sqlite://", ":memory:"),
-])
-def test_sqlite(url, name):
-    assert parse(url) == {"ENGINE": "django.db.backends.sqlite3", "NAME": name}
-
-
-def test_connection_settings_pass_through():
-    config = database("postgresql://u:p@h/db", conn_max_age=60, conn_health_checks=True)["default"]
-
-    assert (config["CONN_MAX_AGE"], config["CONN_HEALTH_CHECKS"]) == (60, True)
-
-
-def test_the_default_applies_when_the_variable_is_unset_or_empty(monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", "")
-
-    assert database(default="sqlite:///local.db")["default"]["NAME"] == "local.db"
-
-
-def test_no_url_means_no_database(monkeypatch):
-    monkeypatch.delenv("DATABASE_URL", raising=False)
-
-    assert database() == {}
-
-
-def test_an_unknown_scheme_is_refused():
-    with pytest.raises(ValueError, match="unsupported database URL scheme 'oracle'"):
-        parse("oracle://u:p@h/db")
-
-
-def test_non_ascii_digits_stay_strings():
-    assert parse("postgresql://u:p@h/db?connect_timeout=\u0663")["OPTIONS"] == {"connect_timeout": "\u0663"}
-
-
-@pytest.mark.parametrize("password", ["pa#ss", "pa?ss", "pa/ss"])
-def test_an_unencoded_separator_in_the_password_is_refused(password):
-    with pytest.raises(ValueError, match="percent-encode"):
-        parse(f"postgresql://u:{password}@db.example.com:5432/shop")
-
-
-def test_an_encoded_separator_in_the_password_is_read():
-    assert parse("postgresql://u:pa%23%3F%2Fss@db.example.com/shop")["PASSWORD"] == "pa#?/ss"
-
-
-def test_a_plus_in_the_password_is_kept():
-    assert parse("postgresql://u:pa+ss@db.example.com/shop")["PASSWORD"] == "pa+ss"
-
-
-@pytest.mark.parametrize("value", ["false", "0", "off", "no"])
-def test_a_transaction_pooler_disables_server_side_cursors(monkeypatch, value):
+@pytest.mark.parametrize("value", ["false", "0", "off", "no", " FALSE ", "Off"])
+def test_prepared_statements_off(monkeypatch, value):
     monkeypatch.setenv("SKE_DATABASE_PREPARED_STATEMENTS", value)
-    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@pooler.example.com:6543/db?sslmode=require")
-
-    assert database()["default"]["DISABLE_SERVER_SIDE_CURSORS"] is True
+    assert prepared_statements() is False
 
 
-@pytest.mark.parametrize("value", [None, "", "true"])
-def test_server_side_cursors_are_left_alone_otherwise(monkeypatch, value):
+@pytest.mark.parametrize("value", [None, "", "true", "1", "on", "yes", "maybe"])
+def test_prepared_statements_on(monkeypatch, value):
     if value is None:
         monkeypatch.delenv("SKE_DATABASE_PREPARED_STATEMENTS", raising=False)
     else:
         monkeypatch.setenv("SKE_DATABASE_PREPARED_STATEMENTS", value)
+    assert prepared_statements() is True
 
-    assert "DISABLE_SERVER_SIDE_CURSORS" not in parse("postgresql://u:p@h:5432/db")
+
+@pytest.mark.parametrize(("driver", "expected"), [
+    ("psycopg", {"prepare_threshold": None}),
+    ("asyncpg", {"statement_cache_size": 0}),
+    ("psycopg2", {}),
+])
+def test_connect_args_without_prepares(monkeypatch, driver, expected):
+    monkeypatch.setenv("SKE_DATABASE_PREPARED_STATEMENTS", "false")
+    assert connect_args(driver) == expected
+
+
+@pytest.mark.parametrize("driver", ["psycopg", "asyncpg", "psycopg2"])
+def test_connect_args_with_prepares(monkeypatch, driver):
+    monkeypatch.delenv("SKE_DATABASE_PREPARED_STATEMENTS", raising=False)
+    assert connect_args(driver) == {}
+
+
+@pytest.mark.parametrize("value", [None, "false"])
+def test_connect_args_refuses_another_driver(monkeypatch, value):
+    if value is None:
+        monkeypatch.delenv("SKE_DATABASE_PREPARED_STATEMENTS", raising=False)
+    else:
+        monkeypatch.setenv("SKE_DATABASE_PREPARED_STATEMENTS", value)
+    with pytest.raises(ValueError, match="pg8000"):
+        connect_args("pg8000")
+
+
+@pytest.mark.parametrize(("driver", "expected"), [
+    ("psycopg", {"prepare_threshold": None}),
+    ("psycopg_async", {"prepare_threshold": None}),
+    ("asyncpg", {"statement_cache_size": 0, "prepared_statement_cache_size": 0}),
+    ("psycopg2", {}),
+])
+def test_sqlalchemy_without_prepares(monkeypatch, driver, expected):
+    monkeypatch.setenv("SKE_DATABASE_PREPARED_STATEMENTS", "false")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p%40@h:6543/db")
+    assert sqlalchemy(driver) == {"url": f"postgresql+{driver}://u:p%40@h:6543/db", "connect_args": expected}
+
+
+def test_sqlalchemy_with_prepares_keeps_libpq_settings(monkeypatch):
+    monkeypatch.delenv("SKE_DATABASE_PREPARED_STATEMENTS", raising=False)
+    url = f"postgres://u:p@h:5432/db?sslmode=verify-full&sslrootcert={CA}"
+    assert sqlalchemy("psycopg", url) == {"url": f"postgresql+psycopg://u:p@h:5432/db?sslmode=verify-full&sslrootcert={CA}", "connect_args": {}}
+
+
+def test_sqlalchemy_asyncpg_gets_sslmode_as_its_ssl_argument(monkeypatch):
+    monkeypatch.delenv("SKE_DATABASE_PREPARED_STATEMENTS", raising=False)
+    assert sqlalchemy("asyncpg", "postgresql://u:p@h/db?sslmode=require&command_timeout=5") == {
+        "url": "postgresql+asyncpg://u:p@h/db?command_timeout=5",
+        "connect_args": {"ssl": "require"},
+    }
+
+
+def test_sqlalchemy_asyncpg_keeps_its_own_settings_encoded(monkeypatch):
+    monkeypatch.delenv("SKE_DATABASE_PREPARED_STATEMENTS", raising=False)
+    options = sqlalchemy("asyncpg", "postgresql://u:p@h/db?krbsrvname=post%20gres&sslmode=require&target_session_attrs=read-write")
+    assert options["url"] == "postgresql+asyncpg://u:p@h/db?krbsrvname=post%20gres&target_session_attrs=read-write"
+
+
+def test_sqlalchemy_asyncpg_refuses_libpq_settings_it_cannot_take(monkeypatch):
+    monkeypatch.delenv("SKE_DATABASE_PREPARED_STATEMENTS", raising=False)
+    with pytest.raises(ValueError, match="application_name, connect_timeout"):
+        sqlalchemy("asyncpg", "postgresql://u:p@h/db?sslmode=require&connect_timeout=5&application_name=shop")
+
+
+def test_sqlalchemy_asyncpg_without_sslmode_checks_no_certificate(monkeypatch):
+    monkeypatch.delenv("SKE_DATABASE_PREPARED_STATEMENTS", raising=False)
+    assert sqlalchemy("asyncpg", f"postgresql://u:p@h/db?sslrootcert={CA}") == {"url": "postgresql+asyncpg://u:p@h/db", "connect_args": {}}
+
+
+@pytest.mark.parametrize(("mode", "check_hostname"), [("verify-full", True), ("verify-ca", False), ("require", False)])
+def test_sqlalchemy_asyncpg_trusts_only_the_root_certificate(monkeypatch, tmp_path, mode, check_hostname):
+    monkeypatch.setenv("SKE_DATABASE_PREPARED_STATEMENTS", "false")
+    root = tmp_path / "provider.pem"
+    root.write_text(A_CERTIFICATE)
+
+    options = sqlalchemy("asyncpg", f"postgresql://u:p@h:6543/db?sslmode={mode}&sslrootcert={root}")
+
+    assert options["url"] == "postgresql+asyncpg://u:p@h:6543/db"
+    context = options["connect_args"].pop("ssl")
+    assert options["connect_args"] == {"statement_cache_size": 0, "prepared_statement_cache_size": 0}
+    assert isinstance(context, ssl.SSLContext)
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname is check_hostname
+    assert [c["subject"] for c in context.get_ca_certs()] == [((("commonName", "Test Root"),),)]
 
 
 @pytest.mark.parametrize("url", ["mysql://u:p@h/db", "sqlite:///db.sqlite3"])
-def test_server_side_cursors_are_a_postgres_setting(monkeypatch, url):
-    monkeypatch.setenv("SKE_DATABASE_PREPARED_STATEMENTS", "false")
+def test_sqlalchemy_refuses_another_database(url):
+    with pytest.raises(ValueError):
+        sqlalchemy("psycopg", url)
 
-    assert "DISABLE_SERVER_SIDE_CURSORS" not in parse(url)
 
+def test_sqlalchemy_refuses_another_driver():
+    with pytest.raises(ValueError):
+        sqlalchemy("pg8000", "postgresql://u:p@h/db")
+
+
+def test_sqlalchemy_needs_a_url(monkeypatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    with pytest.raises(ValueError):
+        sqlalchemy("psycopg")
