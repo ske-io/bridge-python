@@ -318,3 +318,12 @@ def test_queue_names_an_import_string_that_cannot_be_imported():
 
     with pytest.raises(AppImportError, match="'nowhere:app'"):
         wsgi.queue("nowhere:app")
+
+
+def test_queue_accepts_a_registration_module_without_an_app(platform, publish):
+    from tests.celery_app import calls
+
+    status, _, body = queue_only("tests.celery_app", records=[record(publish("tests.add", (2, 8)))])
+    assert status == 200 and json.loads(body)["outcomes"][0]["deleted"]
+    assert calls == [("add", 2, 8)]
+    assert call(wsgi.queue(), "/")[0] == 404

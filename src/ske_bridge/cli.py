@@ -41,8 +41,8 @@ def _parser() -> argparse.ArgumentParser:
         description="Run the scheduled tasks due this minute, then exit.",
     )
     command.add_argument(
-        "--app", metavar="MODULE:ATTRIBUTE",
-        help="The app whose import defines the schedule, for example main:app. Defaults to SKE_APP.",
+        "--app", metavar="MODULE[:ATTRIBUTE]",
+        help="Import a module or app to define the schedule, for example main or main:app. Defaults to SKE_APP.",
     )
     return parser
 
@@ -87,12 +87,12 @@ def schedule(target: str | None) -> int:
 def _import(target: str) -> int:
     """Imports the app: 0 when it imported, 1 when it could not, 2 when it
     is a Flask app or a Django project, which have commands of their own."""
-    from ske_bridge.generic import load
+    from ske_bridge.generic import register
 
     cwd = os.getcwd()
     sys.path[:] = [cwd, *(entry for entry in sys.path if entry not in (cwd, ""))]
     try:
-        app = load(target)
+        app = register(target)
     except Exception:
         logger.error("ske: the app %s could not be imported", target, exc_info=True)
         return 1

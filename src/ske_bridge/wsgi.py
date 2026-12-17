@@ -123,7 +123,7 @@ def wrap(app: WSGIApp | str) -> WSGIApp:
     return InternalRoutes(TrustedProxy(app), Routes(generic.queue_runner))
 
 
-def queue(target: str) -> WSGIApp:
+def queue(target: str | None = None) -> WSGIApp:
     """A WSGI app that serves only the internal routes for the app the
     ``module:attribute`` import string names, for a process that runs
     delivered jobs and serves no web traffic: every other path is a 404.
@@ -135,7 +135,8 @@ def queue(target: str) -> WSGIApp:
     loop cannot give them. An app that has the bridge's Django or Flask
     integration is refused, as wrap() refuses it. For gunicorn
     ``wsgi_app = 'ske_bridge.wsgi:queue("main:app")'``."""
-    generic.refuse_integrated(generic.load(target))
+    if target is not None:
+        generic.refuse_integrated(generic.register(target))
     ske_logging.configure()
     return InternalRoutes(TrustedProxy(_not_found), Routes(generic.queue_runner))
 

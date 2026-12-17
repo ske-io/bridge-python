@@ -374,3 +374,20 @@ Console log handlers write JSON records with the message, severity, logger name 
 ## Environment
 
 Every process inherits the platform's variables in `os.environ`, so there is nothing to normalise. Dotenv loaders leave a variable that is already set alone unless told to override it, so a `.env` in the image cannot replace what the platform set.
+
+### Standalone scheduled tasks and workers
+
+For a Python environment with **Web function** off, put registration code in
+a module such as `main.py`. Set the registration module to `main`. No WSGI
+or ASGI object is needed. Both `ske-bridge schedule --app main` and the
+internal queue runner `ske_bridge.wsgi.queue("main")` import that module,
+so it should also import any modules that define jobs. Keep work inside the
+decorated functions since imports also run during the image build.
+
+```python
+from ske_bridge import schedule
+
+@schedule.cron("0 8 1 * *", time_zone="UTC")
+def generate_invoices():
+    print("Generating monthly invoices")
+```
