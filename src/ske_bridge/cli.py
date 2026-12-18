@@ -1,9 +1,10 @@
-"""``ske-bridge schedule [--app module:attribute]``: the scheduler command
+"""``ske-bridge schedule [--app module[:attribute]]``: the scheduler command
 for an app that is neither Django nor Flask, which the platform runs once a
 minute.
 
 It imports the app named by ``--app``, else by ``SKE_APP``, as an import
-string (``main:app``, ``service.api:app``), so the module defining it, and
+string (``main:app``, ``service.api:app``), or only the module an app
+without a web server registers its tasks in (``main``), so the module defining it, and
 the modules it imports, define their scheduled tasks (ske_bridge.schedule)
 and jobs; the app itself is neither wrapped nor started. The current
 directory is put first on ``sys.path``, as gunicorn does, so the app imports
@@ -41,8 +42,8 @@ def _parser() -> argparse.ArgumentParser:
         description="Run the scheduled tasks due this minute, then exit.",
     )
     command.add_argument(
-        "--app", metavar="MODULE:ATTRIBUTE",
-        help="The app whose import defines the schedule, for example main:app. Defaults to SKE_APP.",
+        "--app", metavar="MODULE[:ATTRIBUTE]",
+        help="Import a module or app to define the schedule, for example main or main:app. Defaults to SKE_APP.",
     )
     return parser
 
@@ -65,7 +66,7 @@ def schedule(target: str | None) -> int:
     if target is None:
         if celery is None:
             command.close_local_jobs()
-            echo("no app named: set SKE_APP, or pass --app module:attribute, to run its scheduled tasks")
+            echo("no app named: set SKE_APP, or pass --app module[:attribute], to run its scheduled tasks")
             return 0
     else:
         code = _import(target)
@@ -87,12 +88,12 @@ def schedule(target: str | None) -> int:
 def _import(target: str) -> int:
     """Imports the app: 0 when it imported, 1 when it could not, 2 when it
     is a Flask app or a Django project, which have commands of their own."""
-    from ske_bridge.generic import load
+    from ske_bridge.generic import register
 
     cwd = os.getcwd()
     sys.path[:] = [cwd, *(entry for entry in sys.path if entry not in (cwd, ""))]
     try:
-        app = load(target)
+        app = register(target)
     except Exception:
         logger.error("ske: the app %s could not be imported", target, exc_info=True)
         return 1

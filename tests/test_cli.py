@@ -61,7 +61,6 @@ def test_the_cli_exits_non_zero_when_a_task_fails():
     ("broken:app", "the app is broken"),
     ("missing:app", "No module named 'missing'"),
     ("main:nope", "has no attribute 'nope'"),
-    ("main", "not an import string"),
 ])
 def test_the_cli_exits_non_zero_when_the_app_cannot_be_imported(target, message):
     done = cli("schedule", "--app", target)
@@ -160,4 +159,15 @@ def test_the_console_script_is_installed():
     done = subprocess.run([str(script), "schedule", "--help"], capture_output=True, text=True, timeout=60)
 
     assert done.returncode == 0
-    assert "--app MODULE:ATTRIBUTE" in done.stdout
+    assert "--app MODULE[:ATTRIBUTE]" in done.stdout
+
+
+def test_module_registers_tasks_without_a_callable(tmp_path):
+    (tmp_path / "billing.py").write_text(
+        "from ske_bridge import schedule\n"
+        "@schedule.cron('0 8 1 * *', time_zone='UTC')\n"
+        "def generate(): print('generated')\n"
+    )
+    done = cli("schedule", cwd=tmp_path, SKE_APP="billing", SKE_SCHEDULED_AT="2026-01-01T08:00:00Z")
+    assert done.returncode == 0, done.stderr
+    assert "generated" in done.stdout

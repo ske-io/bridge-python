@@ -59,6 +59,13 @@ def load(target: str) -> Any:
     return app
 
 
+def register(target: str) -> Any:
+    """Import the module that registers jobs and schedules, or its named app."""
+    if ":" in target:
+        return load(target)
+    return importlib.import_module(target)
+
+
 def queue_runner() -> QueueRunner:
     """What runs the messages ``/__ske/queue`` delivers: the jobs the app
     defines with ske_bridge.jobs, and Celery tasks through the Celery app
