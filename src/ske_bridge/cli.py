@@ -1,9 +1,10 @@
-"""``ske-bridge schedule [--app module:attribute]``: the scheduler command
+"""``ske-bridge schedule [--app module[:attribute]]``: the scheduler command
 for an app that is neither Django nor Flask, which the platform runs once a
 minute.
 
 It imports the app named by ``--app``, else by ``SKE_APP``, as an import
-string (``main:app``, ``service.api:app``), so the module defining it, and
+string (``main:app``, ``service.api:app``), or only the module an app
+without a web server registers its tasks in (``main``), so the module defining it, and
 the modules it imports, define their scheduled tasks (ske_bridge.schedule)
 and jobs; the app itself is neither wrapped nor started. The current
 directory is put first on ``sys.path``, as gunicorn does, so the app imports
@@ -65,7 +66,7 @@ def schedule(target: str | None) -> int:
     if target is None:
         if celery is None:
             command.close_local_jobs()
-            echo("no app named: set SKE_APP, or pass --app module:attribute, to run its scheduled tasks")
+            echo("no app named: set SKE_APP, or pass --app module[:attribute], to run its scheduled tasks")
             return 0
     else:
         code = _import(target)

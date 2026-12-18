@@ -359,6 +359,24 @@ Daylight saving time applies to `crontab` entries in a timezone that has it. Whe
 
 The schedule cannot be finer than a minute. A run that starts late or is retried sends the entries of the minute it was scheduled for, not of the minute it started in. A tick delivered twice still sends its entries twice, so a task that must never run twice guards itself, as it would under more than one beat.
 
+## Without a web server
+
+An app that only runs scheduled tasks, jobs and commands needs no WSGI or
+ASGI object. Put the code in a module such as `main.py`, and name the module
+instead of an app: `SKE_APP=main`, as the platform's **Application** setting
+sets it for an environment with the web function off. Both `ske-bridge schedule --app main` and the
+internal queue runner `ske_bridge.wsgi.queue("main")` import that module,
+so it should also import any modules that define jobs. Keep work inside the
+decorated functions, as the module is also imported while the image builds.
+
+```python
+from ske_bridge import schedule
+
+@schedule.cron("0 8 1 * *", time_zone="UTC")
+def generate_invoices():
+    print("Generating monthly invoices")
+```
+
 ## Commands
 
 New Django environments start with `python manage.py migrate --noinput` as their deploy hook. Change or disable it in the environment settings when the application needs a different migration step or has no database. Flask environments start without deploy hooks.
@@ -375,19 +393,3 @@ Console log handlers write JSON records with the message, severity, logger name 
 
 Every process inherits the platform's variables in `os.environ`, so there is nothing to normalise. Dotenv loaders leave a variable that is already set alone unless told to override it, so a `.env` in the image cannot replace what the platform set.
 
-### Standalone scheduled tasks and workers
-
-For a Python environment with **Web function** off, put registration code in
-a module such as `main.py`. Set the registration module to `main`. No WSGI
-or ASGI object is needed. Both `ske-bridge schedule --app main` and the
-internal queue runner `ske_bridge.wsgi.queue("main")` import that module,
-so it should also import any modules that define jobs. Keep work inside the
-decorated functions since imports also run during the image build.
-
-```python
-from ske_bridge import schedule
-
-@schedule.cron("0 8 1 * *", time_zone="UTC")
-def generate_invoices():
-    print("Generating monthly invoices")
-```

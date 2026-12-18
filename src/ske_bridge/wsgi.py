@@ -125,7 +125,8 @@ def wrap(app: WSGIApp | str) -> WSGIApp:
 
 def queue(target: str | None = None) -> WSGIApp:
     """A WSGI app that serves only the internal routes for the app the
-    ``module:attribute`` import string names, for a process that runs
+    ``module:attribute`` import string names, or the module ``module`` names
+    for an app without a web server, for a process that runs
     delivered jobs and serves no web traffic: every other path is a 404.
 
     The app is imported, so what its import sets up (its Celery app, its
