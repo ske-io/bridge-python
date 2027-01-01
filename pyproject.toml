@@ -64,6 +64,9 @@ exclude = ["AGENTS.md", "CLAUDE.md"]
 # Local working notes, never published.
 exclude = ["/AGENTS.md", "/CLAUDE.md", "/.venv", "uv.lock"]
 
+[tool.uv]
+exclude-newer = "15 days"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
