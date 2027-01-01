@@ -5,7 +5,7 @@ on:
     branches:
       - '*.*.x'
   pull_request:
-  # The library ships no lock file, so each run installs the newest
+  # The library ships no lock file, so each run installs eligible
   # dependencies; a weekly run catches an upstream release that breaks the
   # tests even when nothing here changes.
   schedule:
@@ -20,7 +20,7 @@ jobs:
 
     # Every Python the package supports (pyproject.toml's requires-python and
     # classifiers). The library ships no uv.lock, so each run resolves the
-    # newest development dependencies, as an application would.
+    # eligible development dependencies, as an application would.
     strategy:
       fail-fast: false
       matrix:
@@ -33,7 +33,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup uv
-        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: ${{ matrix.python }}
           enable-cache: true
